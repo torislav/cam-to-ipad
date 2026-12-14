@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Камера → экран</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  :root { --bg:#000; --fg:#fff; --dim:rgba(255,255,255,.6); --panel:rgba(0,0,0,.55); --red:#ff3b30; --green:#34c759; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow:hidden; }
+  .screen { position:fixed; inset:0; display:none; }
+  .screen.on { display:block; }
+  video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#000; }
+  #home, #join { display:none; flex-direction:column; align-items:center; justify-content:center; gap:16px; padding:24px; }
+  #home.on, #join.on { display:flex; }
+  h1 { font-size:22px; font-weight:600; margin:0 0 8px; text-align:center; }
+  p.hint { color:var(--dim); text-align:center; max-width:420px; margin:0; font-size:15px; }
+  .big { width:min(360px, 100%); padding:22px; font-size:20px; font-weight:600; border:0; border-radius:16px;
+    background:#1c1c1e; color:var(--fg); }
+  .big:active { background:#2c2c2e; }
+  .big.primary { background:#0a84ff; }
+  input.code { width:min(360px, 100%); padding:18px; font-size:34px; letter-spacing:10px; text-align:center;
+    border-radius:16px; border:2px solid #3a3a3c; background:#111; color:var(--fg); font-variant-numeric:tabular-nums; }
+  .top { position:absolute; left:0; right:0; top:0; padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;
+    display:flex; justify-content:space-between; align-items:flex-start; gap:10px; pointer-events:none; }
+  .pill { background:var(--panel); padding:8px 12px; border-radius:12px; font-size:15px; pointer-events:auto;
+    -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); }
+  .pill b { font-size:22px; letter-spacing:3px; font-variant-numeric:tabular-nums; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#8e8e93; margin-right:6px; vertical-align:1px; }
+  .dot.ok { background:var(--green); }
+  .rec-badge { display:none; background:var(--red); }
+  .rec-badge.on { display:block; }
+  .bottom { position:absolute; left:0; right:0; bottom:0; padding:12px 18px calc(env(safe-area-inset-bottom) + 18px);
+    display:flex; justify-content:center; align-items:center; gap:28px; }
+  .round { width:58px; height:58px; border-radius:50%; border:0; background:var(--panel); color:var(--fg); font-size:24px;
+    -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); }
+  .recbtn { width:78px; height:78px; border-radius:50%; border:4px solid #fff; background:transparent; padding:0;
+    display:flex; align-items:center; justify-content:center; }
+  .recbtn i { display:block; width:60px; height:60px; border-radius:50%; background:var(--red); transition:all .15s; }
+  .recbtn.on i { width:30px; height:30px; border-radius:6px; }
+  .recbtn:disabled { opacity:.35; }
+  .save { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom) + 120px);
+    display:none; padding:14px 22px; border:0; border-radius:14px; background:var(--green); color:#000; font-size:18px; font-weight:600; }
+  .save.on { display:block; }
+  .center-msg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center;
+    padding:30px; color:var(--dim); pointer-events:none; }
+  .link { color:var(--dim); background:none; border:0; font-size:15px; text-decoration:underline; padding:8px; }
+</style>
+</head>
+<body>
+
+<div id="home" class="screen">
+  <h1>Что это за устройство?</h1>
+  <button class="big primary" id="btnCam">📱 Камера (айфон)</button>
+  <button class="big" id="btnView">📺 Экран (айпад)</button>
+  <p class="hint">Оба устройства в одной Wi‑Fi сети. Видео идёт напрямую между ними.</p>
+</div>
+
+<div id="join" class="screen">
+  <h1>Код с экрана айфона</h1>
+  <input class="code" id="codeInput" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off">
+  <button class="big primary" id="btnJoin">Смотреть</button>
+  <button class="link" data-home>Сменить роль</button>
+</div>
+
+<div id="cam" class="screen">
+  <video id="local" autoplay playsinline muted></video>
+  <div class="top">
+    <div class="pill">Код <b id="codeShow">——————</b></div>
+    <div class="pill rec-badge" id="camRec">● <span>00:00</span></div>
+    <div class="pill"><span class="dot" id="camDot"></span><span id="camStatus">запуск…</span></div>
+  </div>
+  <button class="save" id="btnSave">Сохранить видео</button>
+  <div class="bottom">
+    <button class="round" data-home title="Выход">✕</button>
+    <button class="recbtn" id="camRecBtn"><i></i></button>
+    <button class="round" id="camFlip" title="Сменить камеру">⟲</button>
+  </div>
+</div>
+
+<div id="view" class="screen">
+  <video id="remote" autoplay playsinline muted></video>
+  <div class="center-msg" id="viewMsg">Ищу камеру…</div>
+  <div class="top">
+    <div class="pill"><span class="dot" id="viewDot"></span><span id="viewStatus">подключение…</span></div>
+    <div class="pill rec-badge" id="viewRec">● <span>00:00</span></div>
+    <div class="pill" id="viewStats"></div>
+  </div>
+  <div class="bottom">
+    <button class="round" id="viewExit" title="Выход">✕</button>
+    <button class="recbtn" id="viewRecBtn" disabled><i></i></button>
+    <button class="round" id="viewFlip" title="Сменить камеру" disabled>⟲</button>
+  </div>
+</div>
+
+<script>
+const PREFIX = 'iphcam-q7r2x-';
+const PEER_OPTS = { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] } };
+const $ = id => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+
+function show(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
+}
+
+let wakeLock = null;
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.onrelease = () => wakeLock = null; } } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && store.get('role')) keepAwake(); });
+
+const fmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+
+document.querySelectorAll('[data-home]').forEach(b => b.onclick = () => { store.del('role'); location.hash = ''; location.reload(); });
+
+/* ================= КАМЕРА ================= */
+const cam = { peer: null, stream: null, facing: 'environment', conns: new Map(), calls: new Map(), rec: null, recStart: 0, chunks: [], file: null };
+
+async function openCamera() {
+  const video = { facingMode: { ideal: cam.facing }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+  try { return await navigator.mediaDevices.getUserMedia({ video, audio: true }); }
+  catch (e) { if (e.name === 'NotAllowedError' || e.name === 'SecurityError') throw e; return await navigator.mediaDevices.getUserMedia({ video }); }
+}
+
+function camState() {
+  return { t: 'state', rec: !!cam.rec, recElapsed: cam.rec ? Date.now() - cam.recStart : 0, facing: cam.facing };
+}
+function broadcast() { for (const c of cam.conns.values()) if (c.open) c.send(camState()); }
+
+function camStatusUpdate(text) {
+  const n = [...cam.conns.values()].filter(c => c.open).length;
+  $('camDot').classList.toggle('ok', n > 0);
+  $('camStatus').textContent = text || (n ? `смотрят: ${n}` : 'ждём айпад');
+}
+
+function videoOnly() { return new MediaStream(cam.stream.getVideoTracks()); }
+
+function tuneSender(pc) {
+  const apply = () => {
+    if (pc.connectionState !== 'connected') return;
+    for (const s of pc.getSenders()) {
+      if (s.track?.kind !== 'video') continue;
+      const p = s.getParameters();
+      if (!p.encodings?.length) p.encodings = [{}];
+      p.encodings[0].maxBitrate = 8_000_000;
+      p.degradationPreference = 'maintain-framerate';
+      s.setParameters(p).catch(() => {});
+    }
+  };
+  pc.addEventListener('connectionstatechange', apply);
+}
+
+function startCamPeer(code) {
+  const peer = new Peer(PREFIX + code, PEER_OPTS);
+  cam.peer = peer;
+  peer.on('open', () => camStatusUpdate());
+  peer.on('connection', conn => {
+    conn.on('open', () => {
+      cam.conns.set(conn.peer, conn);
+      conn.send(camState());
+      const call = peer.call(conn.peer, videoOnly());
+      cam.calls.set(conn.peer, call);
+      tuneSender(call.peerConnection);
+      camStatusUpdate();
+    });
+    conn.on('data', msg => {
+      if (msg?.t === 'rec') toggleRecording();
+      if (msg?.t === 'flip') flipCamera();
+    });
+    const drop = () => {
+      cam.conns.delete(conn.peer);
+      cam.calls.get(conn.peer)?.close();
+      cam.calls.delete(conn.peer);
+      camStatusUpdate();
+    };
+    conn.on('close', drop);
+    conn.on('error', drop);
+  });
+  peer.on('disconnected', () => { camStatusUpdate('переподключение…'); setTimeout(() => !peer.destroyed && peer.reconnect(), 1500); });
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id') { camStatusUpdate('код занят, ждём…'); peer.destroy(); setTimeout(() => startCamPeer(code), 4000); }
+    else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) { camStatusUpdate('нет связи, повтор…'); peer.destroy(); setTimeout(() => startCamPeer(code), 3000); }
+  });
+}
+
+async function startCam() {
+  show('cam');
+  let code = store.get('camCode');
+  if (!code) { code = String(Math.floor(100000 + Math.random() * 900000)); store.set('camCode', code); }
+  $('codeShow').textContent = code;
+  keepAwake();
+  try {
+    cam.stream = await openCamera();
+  } catch (e) {
+    camStatusUpdate('нет доступа к камере');
+    alert('Safari не дал доступ к камере. Разреши: аА в адресной строке → Настройки веб‑сайта → Камера → Разрешить, и обнови страницу.');
+    return;
+  }
+  $('local').srcObject = cam.stream;
+  startCamPeer(code);
+}
+
+async function flipCamera() {
+  if (cam.rec) return;
+  cam.facing = cam.facing === 'environment' ? 'user' : 'environment';
+  const old = cam.stream;
+  old.getTracks().forEach(t => t.stop());
+  try { cam.stream = await openCamera(); }
+  catch { cam.facing = cam.facing === 'environment' ? 'user' : 'environment'; cam.stream = await openCamera(); }
+  $('local').srcObject = cam.stream;
+  $('local').style.transform = cam.facing === 'user' ? 'scaleX(-1)' : '';
+  const track = cam.stream.getVideoTracks()[0];
+  for (const call of cam.calls.values()) {
+    const s = call.peerConnection?.getSenders().find(s => s.track?.kind === 'video' || s.track === null);
+    s?.replaceTrack(track).catch(() => {});
+  }
+  broadcast();
+}
+
+function toggleRecording() {
+  if (cam.rec) { cam.rec.stop(); return; }
+  if (!cam.stream) return;
+  const mime = ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm'].find(m => window.MediaRecorder?.isTypeSupported?.(m));
+  if (!mime) { alert('Этот браузер не умеет записывать видео.'); return; }
+  const rec = new MediaRecorder(cam.stream, { mimeType: mime, videoBitsPerSecond: 12_000_000 });
+  cam.chunks = [];
+  rec.ondataavailable = e => e.data.size && cam.chunks.push(e.data);
+  rec.onstop = () => {
+    const type = mime.split(';')[0];
+    const ext = type === 'video/mp4' ? 'mp4' : 'webm';
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    cam.file = new File(cam.chunks, `video-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${ext}`, { type });
+    cam.chunks = [];
+    cam.rec = null;
+    $('btnSave').classList.add('on');
+    recUi();
+    broadcast();
+  };
+  rec.start(1000);
+  cam.rec = rec;
+  cam.recStart = Date.now();
+  $('btnSave').classList.remove('on');
+  recUi();
+  broadcast();
+}
+
+function recUi() {
+  $('camRecBtn').classList.toggle('on', !!cam.rec);
+  $('camRec').classList.toggle('on', !!cam.rec);
+  $('camFlip').disabled = !!cam.rec;
+}
+setInterval(() => { if (cam.rec) $('camRec').querySelector('span').textContent = fmt(Date.now() - cam.recStart); }, 500);
+
+$('camRecBtn').onclick = toggleRecording;
+$('camFlip').onclick = flipCamera;
+$('btnSave').onclick = async () => {
+  const f = cam.file;
+  if (!f) return;
+  if (navigator.canShare?.({ files: [f] })) {
+    try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+
+/* ================= ЭКРАН ================= */
+const view = { peer: null, conn: null, code: '', retry: null, state: null, stateAt: 0, call: null };
+
+function viewStatus(text, ok) {
+  $('viewStatus').textContent = text;
+  $('viewDot').classList.toggle('ok', !!ok);
+}
+
+function scheduleRetry(ms = 2000) {
+  clearTimeout(view.retry);
+  view.retry = setTimeout(connectToCam, ms);
+}
+
+function ensureViewPeer() {
+  if (view.peer && !view.peer.destroyed) return view.peer;
+  const peer = new Peer(PEER_OPTS);
+  view.peer = peer;
+  peer.on('open', connectToCam);
+  peer.on('call', call => {
+    view.call?.close();
+    view.call = call;
+    call.answer();
+    call.on('stream', s => {
+      for (const r of call.peerConnection.getReceivers()) { try { r.playoutDelayHint = 0; r.jitterBufferTarget = 0; } catch {} }
+      $('remote').srcObject = s;
+      $('remote').play().catch(() => {});
+      $('viewMsg').textContent = '';
+    });
+  });
+  peer.on('disconnected', () => setTimeout(() => !peer.destroyed && peer.reconnect(), 1500));
+  peer.on('error', e => {
+    if (e.type === 'peer-unavailable') { viewStatus('камера не найдена, ищу…'); $('viewMsg').textContent = `Ищу камеру ${view.code}…\nОткрой эту страницу на айфоне и выбери «Камера».`; scheduleRetry(2500); }
+    else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) { viewStatus('нет связи, повтор…'); peer.destroy(); setTimeout(ensureViewPeer, 3000); }
+  });
+  return peer;
+}
+
+function connectToCam() {
+  const peer = ensureViewPeer();
+  if (!peer.open) return;
+  clearTimeout(view.retry);
+  view.conn?.close();
+  viewStatus('подключение…');
+  const conn = peer.connect(PREFIX + view.code, { reliable: true });
+  view.conn = conn;
+  const timeout = setTimeout(() => { if (!conn.open) { conn.close(); scheduleRetry(500); } }, 10000);
+  conn.on('open', () => {
+    clearTimeout(timeout);
+    viewStatus('камера ' + view.code, true);
+    $('viewRecBtn').disabled = false;
+  });
+  conn.on('data', msg => {
+    if (msg?.t !== 'state') return;
+    view.state = msg; view.stateAt = Date.now();
+    $('viewRecBtn').classList.toggle('on', msg.rec);
+    $('viewRec').classList.toggle('on', msg.rec);
+    $('viewFlip').disabled = msg.rec;
+  });
+  conn.on('close', () => {
+    if (view.conn !== conn) return;
+    clearTimeout(timeout);
+    viewStatus('связь потеряна, ищу…');
+    $('viewRecBtn').disabled = true; $('viewFlip').disabled = true;
+    $('viewRec').classList.remove('on');
+    $('viewMsg').textContent = 'Связь с айфоном потеряна. Жду…';
+    $('remote').srcObject = null;
+    scheduleRetry(1500);
+  });
+}
+
+setInterval(() => {
+  if (view.state?.rec) $('viewRec').querySelector('span').textContent = fmt(view.state.recElapsed + Date.now() - view.stateAt);
+}, 500);
+
+setInterval(async () => {
+  const pc = view.call?.peerConnection;
+  if (!pc || pc.connectionState !== 'connected') { $('viewStats').textContent = ''; return; }
+  const stats = await pc.getStats();
+  stats.forEach(r => {
+    if (r.type === 'inbound-rtp' && r.kind === 'video') {
+      const now = r.timestamp, bytes = r.bytesReceived;
+      if (view.lastBytes != null) {
+        const mbps = ((bytes - view.lastBytes) * 8 / ((now - view.lastTs) / 1000) / 1e6).toFixed(1);
+        $('viewStats').textContent = `${r.frameWidth || '?'}×${r.frameHeight || '?'} · ${Math.round(r.framesPerSecond || 0)} к/с · ${mbps} Мбит/с`;
+      }
+      view.lastBytes = bytes; view.lastTs = now;
+    }
+  });
+}, 2000);
+
+function startView(code) {
+  view.code = code;
+  store.set('viewCode', code);
+  show('view');
+  keepAwake();
+  $('viewMsg').textContent = `Ищу камеру ${code}…`;
+  const peer = ensureViewPeer();
+  if (peer.open) connectToCam();
+}
+
+$('viewRecBtn').onclick = () => view.conn?.open && view.conn.send({ t: 'rec' });
+$('viewFlip').onclick = () => view.conn?.open && view.conn.send({ t: 'flip' });
+$('viewExit').onclick = () => { store.del('viewCode'); store.del('role'); location.hash = ''; location.reload(); };
+
+/* ================= СТАРТ ================= */
+$('btnCam').onclick = () => { store.set('role', 'cam'); startCam(); };
+$('btnView').onclick = () => { store.set('role', 'view'); show('join'); $('codeInput').value = store.get('viewCode') || ''; $('codeInput').focus(); };
+$('btnJoin').onclick = () => { const c = $('codeInput').value.replace(/\D/g, ''); if (c.length === 6) startView(c); else $('codeInput').focus(); };
+$('codeInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnJoin').click(); });
+
+(() => {
+  const h = location.hash.slice(1);
+  const role = h === 'cam' ? 'cam' : /^\d{6}$/.test(h) ? 'view' : store.get('role');
+  if (role === 'cam') startCam();
+  else if (role === 'view' && (/^\d{6}$/.test(h) || store.get('viewCode'))) startView(/^\d{6}$/.test(h) ? h : store.get('viewCode'));
+  else if (role === 'view') { show('join'); $('codeInput').value = ''; }
+  else show('home');
+})();
+</script>
+</body>
+</html>
