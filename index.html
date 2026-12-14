@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Камера → экран</title>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="peerjs.min.js"></script>
 <style>
   :root { --bg:#000; --fg:#fff; --dim:rgba(255,255,255,.6); --panel:rgba(0,0,0,.55); --red:#ff3b30; --green:#34c759; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -289,6 +289,7 @@ function ensureViewPeer() {
   if (view.peer && !view.peer.destroyed) return view.peer;
   const peer = new Peer(PEER_OPTS);
   view.peer = peer;
+  setTimeout(() => { if (view.peer === peer && !peer.open) { viewStatus('нет связи с сервером'); $('viewMsg').textContent = 'Айпад не достучался до сервера рукопожатия. Проверь интернет или включи VPN только на время загрузки.'; } }, 8000);
   peer.on('open', connectToCam);
   peer.on('call', call => {
     view.call?.close();
@@ -303,7 +304,7 @@ function ensureViewPeer() {
   });
   peer.on('disconnected', () => setTimeout(() => !peer.destroyed && peer.reconnect(), 1500));
   peer.on('error', e => {
-    if (e.type === 'peer-unavailable') { viewStatus('камера не найдена, ищу…'); $('viewMsg').textContent = `Ищу камеру ${view.code}…\nОткрой эту страницу на айфоне и выбери «Камера».`; scheduleRetry(2500); }
+    if (e.type === 'peer-unavailable') { view.unavailable = true; viewStatus('камера не найдена, ищу…'); $('viewMsg').textContent = `Камеры с кодом ${view.code} нет на сервере. Проверь код на айфоне и что там открыта эта страница.`; scheduleRetry(2500); }
     else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) { viewStatus('нет связи, повтор…'); peer.destroy(); setTimeout(ensureViewPeer, 3000); }
   });
   return peer;
@@ -315,9 +316,25 @@ function connectToCam() {
   clearTimeout(view.retry);
   view.conn?.close();
   viewStatus('подключение…');
+  view.unavailable = false;
   const conn = peer.connect(PREFIX + view.code, { reliable: true });
   view.conn = conn;
-  const timeout = setTimeout(() => { if (!conn.open) { conn.close(); scheduleRetry(500); } }, 10000);
+  const timeout = setTimeout(() => {
+    if (conn.open) return;
+    if (!view.unavailable) {
+      viewStatus('нет прямого соединения');
+      $('viewMsg').textContent = 'Камера найдена, но напрямую по Wi‑Fi соединиться не получается.\nВыключи VPN на обоих устройствах и проверь, что они в одной сети.';
+    }
+    conn.close(); scheduleRetry(1500);
+  }, 15000);
+  const watchIce = () => {
+    const pc = conn.peerConnection;
+    if (!pc) return setTimeout(watchIce, 200);
+    pc.addEventListener('iceconnectionstatechange', () => {
+      if (pc.iceConnectionState === 'checking' && !conn.open) viewStatus('камера найдена, соединяюсь…');
+    });
+  };
+  watchIce();
   conn.on('open', () => {
     clearTimeout(timeout);
     viewStatus('камера ' + view.code, true);
@@ -377,6 +394,7 @@ $('viewFlip').onclick = () => view.conn?.open && view.conn.send({ t: 'flip' });
 $('viewExit').onclick = () => { store.del('viewCode'); store.del('role'); location.hash = ''; location.reload(); };
 
 /* ================= СТАРТ ================= */
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 $('btnCam').onclick = () => { store.set('role', 'cam'); startCam(); };
 $('btnView').onclick = () => { store.set('role', 'view'); show('join'); $('codeInput').value = store.get('viewCode') || ''; $('codeInput').focus(); };
 $('btnJoin').onclick = () => { const c = $('codeInput').value.replace(/\D/g, ''); if (c.length === 6) startView(c); else $('codeInput').focus(); };
